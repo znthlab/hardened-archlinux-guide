@@ -144,7 +144,7 @@ mkinitcpio -P
 passwd
 ```
 
-### 18. Configure Network, DNS, and Resolver Conflicts:
+### 18. Configure Network, DNS, and Prevent Resolver Conflicts:
 ```bash
 # Disable iwd's internal DHCP client to prevent conflicts with dhcpcd
 mkdir -p /etc/iwd
@@ -154,14 +154,17 @@ EnableNetworkConfiguration=false
 AddressRandomization=once
 EOF
 
-# Disable systemd networking services to prevent conflicts
+# Disable conflicting systemd networking services
 systemctl disable systemd-timesyncd
 systemctl disable systemd-resolved
 
-# Configure openresolv to prepend Quad9 (IPv4 & IPv6)
+# Configure openresolv to strictly prepend Quad9 (IPv4 & IPv6)
 cat <<EOF > /etc/resolvconf.conf
-name_servers="9.9.9.9 149.112.112.112"
+name_servers="9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9"
 EOF
+
+# Force dhcpcd to ignore DHCP-provided DNS and strictly use Quad9
+echo "static domain_name_servers=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9" >> /etc/dhcpcd.conf
 ```
 
 ### 19. Enable required services to start on boot:
@@ -188,6 +191,8 @@ EOF
 # UUID injection into limine.conf
 sed -i "s/<UUID>/$(blkid -s UUID -o value /dev/nvme0n1p2)/g" /boot/EFI/limine/limine.conf
 ```
+> [!NOTE]
+> **VPN Deployment Architecture:** For users requiring verifiable network isolation, native `wireguard-tools` is strongly preferred over proprietary vendor clients. Proprietary clients introduce unnecessary attack surface, opaque routing logic, and potential telemetry. A native `wg-quick` deployment leverages `openresolv` for deterministic DNS routing, cleanly overriding this baseline configuration *only* while the tunnel is active. This minimizes trust boundaries and prevents DNS leakage. Advanced kill-switch enforcement should be handled via dedicated, interface-agnostic deployment scripts.
 
 ### 21. Register the bootloader in UEFI NVRAM:
 ```bash
