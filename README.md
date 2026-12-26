@@ -3,7 +3,8 @@ A curated, opinionated Arch Linux guide containing full disk encryption, optimiz
 
 ### Target configuration 
 - Hardware: AMD CPU/GPU, NVMe Drive (/dev/nvme0n1), Intel AX220 Wi-Fi
-- Encryption: LUKS2 + LVM (Root, Home, Swap)
+- Encryption: LUKS2 + LVM (Root, Home)
+- Swap: Zram (compressed in-RAM; eliminates disk I/O and prevents sensitive memory pages from touching persistent storage)
 - Filesystem: ext4
 - Bootloader: Limine (UEFI)
 - Network: iwd + dhcpcd + openresolv (Quad9 DNS)
@@ -55,7 +56,6 @@ cryptsetup open /dev/nvme0n1p2 cryptlvm
 ```bash
 pvcreate /dev/mapper/cryptlvm
 vgcreate vg0 /dev/mapper/cryptlvm
-lvcreate -L 8G vg0 -n lv_swap
 lvcreate -L 32G vg0 -n lv_root
 lvcreate -l 100%FREE vg0 -n lv_home
 ```
@@ -65,8 +65,6 @@ lvcreate -l 100%FREE vg0 -n lv_home
 mkfs.fat -F32 /dev/nvme0n1p1
 mkfs.ext4 /dev/vg0/lv_root
 mkfs.ext4 /dev/vg0/lv_home
-mkswap /dev/vg0/lv_swap
-swapon /dev/vg0/lv_swap
 ```
 
 ### 08. Mount the filesystems (using explicit, classic directory creation):
@@ -79,7 +77,7 @@ mount /dev/nvme0n1p1 /mnt/boot
 
 ### 09. Install the base system:
 ```bash
-pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd dhcpcd openresolv chrony fwupd reflector limine nano opendoas ufw amd-ucode mesa vulkan-radeon efibootmgr bash-completion
+pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd dhcpcd openresolv chrony fwupd reflector limine nano opendoas ufw amd-ucode mesa vulkan-radeon efibootmgr bash-completion zram-generator
 ```
 
 ### 10. Generate the fstab file and configure volatile /tmp:
@@ -285,3 +283,30 @@ EOF
 
 doas sysctl --system
 ```
+
+#### 3. Configure Zram for Secure, High-Performance Memory Management
+Zram keeps swapped data exclusively in volatile RAM. This prevents sensitive memory pages (e.g., decryption keys, credentials) from ever touching persistent storage and eliminates swap-induced NVMe I/O thrashing.
+
+```bash
+# Create the zram-generator configuration
+doas mkdir -p /etc/systemd/zram-generator.conf.d
+cat <<EOF | doas tee /etc/systemd/zram-generator.conf.d/10-zram.conf
+[zram0]
+# Cap zram size to prevent OOM in edge cases. 
+# Due to zstd compression (typically 2:1 to 3:1), an 8GB zram device can safely hold 16-24GB of swapped pages.
+zram-size = min(ram, 8192)
+compression-algorithm = zstd
+EOF
+
+# Reload systemd to process the new generator configuration
+doas systemctl daemon-reload
+
+# Activate the zram swap immediately (the generator automatically handles boot persistence)
+doas systemctl start dev-zram0.swap
+
+# Verify it is active and check compression statistics
+doas swapon --show
+doas zramctl
+```
+> [!NOTE]
+> **Hibernation:** Because zram is volatile, hibernation (suspend-to-disk) is not supported. This is intentional, as hibernation writes the entirety of RAM (including active decryption keys) to disk, which directly contradicts this guide's hardened security posture.
