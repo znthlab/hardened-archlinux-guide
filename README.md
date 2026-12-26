@@ -85,6 +85,7 @@ pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd 
 ### 10. Generate the fstab file and configure volatile /tmp:
 ```bash
 genfstab -U /mnt >> /mnt/etc/fstab
+sed -i 's/defaults/defaults,noatime/g' /mnt/etc/fstab
 
 # Volatile /tmp: Limited to 2G to prevent RAM exhaustion.
 echo 'tmpfs /tmp tmpfs rw,nosuid,nodev,relatime,size=2G,mode=1777 0 0' >> /mnt/etc/fstab
@@ -183,7 +184,7 @@ timeout: 10
 /Arch Linux
     protocol: linux
     kernel_path: boot():/vmlinuz-linux
-    cmdline: cryptdevice=UUID=<UUID>:cryptlvm root=/dev/mapper/vg0-lv_root rw quiet
+    cmdline: cryptdevice=UUID=<UUID>:cryptlvm root=/dev/mapper/vg0-lv_root rw quiet amd_iommu=on iommu=pt init_on_alloc=1 init_on_free=1 slab_nomerge vsyscall=none
     module_path: boot():/amd-ucode.img
     module_path: boot():/initramfs-linux.img
 EOF
@@ -267,13 +268,13 @@ net.ipv6.conf.all.use_tempaddr = 2
 net.ipv6.conf.default.use_tempaddr = 2
 
 # Kernel Info & Debugging Leaks
-kernel.kptr_restrict = 1
+kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
 kernel.yama.ptrace_scope = 1
 
 # Network Spoofing & Redirect Protections
-net.ipv4.conf.all.rp_filter = 2
-net.ipv4.conf.default.rp_filter = 2
+net.ipv4.conf.all.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1
 net.ipv4.conf.all.accept_redirects = 0
 net.ipv4.conf.default.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
