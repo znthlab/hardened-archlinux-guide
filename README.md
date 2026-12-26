@@ -85,7 +85,6 @@ pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd 
 ### 10. Generate the fstab file and configure volatile /tmp:
 ```bash
 genfstab -U /mnt >> /mnt/etc/fstab
-sed -i 's/defaults/defaults,noatime/g' /mnt/etc/fstab
 
 # Volatile /tmp: Limited to 2G to prevent RAM exhaustion.
 echo 'tmpfs /tmp tmpfs rw,nosuid,nodev,relatime,size=2G,mode=1777 0 0' >> /mnt/etc/fstab
