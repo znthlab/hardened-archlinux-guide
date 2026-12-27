@@ -257,21 +257,25 @@ doas systemctl daemon-reload
 #### 2. Unified sysctl rules (IPv6 Privacy, Network Hardening)
 ```bash
 cat <<EOF | doas tee /etc/sysctl.d/99-security.conf
-# Core Dump Handling (Prevents setuid binaries from leaking sensitive memory)
-fs.suid_dumpable = 0
+# Memory & Exploit Mitigations
+vm.mmap_rnd_bits = 32               # Maximize 64-bit ASLR (crucial for memory corruption mitigation)
+vm.swappiness = 100                 # Aggressively utilize zram swap before triggering the OOM killer
+fs.suid_dumpable = 0                # Prevent setuid binaries from leaking sensitive memory via core dumps
 
-# IPv6 Privacy Extensions
-net.ipv6.conf.all.use_tempaddr = 2
-net.ipv6.conf.default.use_tempaddr = 2
+# Filesystem Protections (Prevents /tmp and /var/tmp hijacking)
+fs.protected_symlinks = 1           # Block symlink following in world-writable sticky dirs
+fs.protected_hardlinks = 1          # Block hardlink creation to files you don't own
+fs.protected_fifos = 2              # Block FIFO creation in world-writable sticky dirs by non-owners
+fs.protected_regular = 2            # Block regular file creation in world-writable sticky dirs by non-owners
 
-# Kernel Info & Debugging Leaks
-kernel.kptr_restrict = 2
-kernel.dmesg_restrict = 1
-kernel.yama.ptrace_scope = 1
+# Kernel Info Leak Prevention
+kernel.kptr_restrict = 2            # Completely hide kernel pointers from non-root users
+kernel.dmesg_restrict = 1           # Prevent unprivileged users from reading kernel logs (stops info leaks)
+kernel.yama.ptrace_scope = 1        # Restrict ptrace to descendant processes only (stops process injection)
 
-# Network Spoofing & Redirect Protections
+# Network Hardening (IPv4)
 net.ipv4.conf.all.rp_filter = 1
-net.ipv4.conf.default.rp_filter = 1
+net.ipv4.conf.default.rp_filter = 1 # Enable Strict Reverse Path Forwarding (prevents IP spoofing)
 net.ipv4.conf.all.accept_redirects = 0
 net.ipv4.conf.default.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
@@ -279,6 +283,11 @@ net.ipv4.conf.default.send_redirects = 0
 net.ipv4.conf.all.accept_source_route = 0
 net.ipv4.conf.default.accept_source_route = 0
 net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.tcp_syncookies = 1         # Mitigate SYN flood attacks (zero impact on normal dev traffic)
+
+# Network Privacy (IPv6)
+net.ipv6.conf.all.use_tempaddr = 2
+net.ipv6.conf.default.use_tempaddr = 2 # Use temporary IPv6 addresses for outgoing connections (prevents tracking)
 EOF
 
 doas sysctl --system
