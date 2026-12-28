@@ -2,18 +2,21 @@
 A curated, opinionated Arch Linux guide containing full disk encryption, optimized with security, privacy, and dev workflows in mind.
 
 ### Target configuration 
-- Hardware: AMD CPU/GPU, NVMe Drive (/dev/nvme0n1), Intel AX220 Wi-Fi
-- Encryption: LUKS2 + LVM (Root, Home)
-- Swap: Zram (compressed in-RAM; eliminates disk I/O and prevents sensitive memory pages from touching persistent storage)
-- Filesystem: ext4
-- Bootloader: Limine (UEFI)
-- Network: iwd + dhcpcd + openresolv (Quad9 DNS)
-- Security: opendoas, ufw, hardened sysctl rules
+- **Hardware**: AMD CPU/GPU, NVMe Drive (`/dev/nvme0n1`), Intel AX220 Wi-Fi
+- **Encryption**: LUKS2 + LVM (Root, Home)
+- **Swap**: Zram (compressed in-RAM; eliminates disk I/O and prevents sensitive memory pages from touching persistent storage)
+- **Filesystem**: ext4
+- **Bootloader**: systemd-boot (UEFI) + Secure Boot (UKI + sbctl)
+- **Network**: iwd + dhcpcd + openresolv (Quad9 DNS)
+- **Security**: opendoas, ufw, hardened sysctl rules
+
+---
 
 ### 01. Verify UEFI boot mode:
 ```bash
 ls /sys/firmware/efi/efivars
 ```
+Note: If this directory does not exist, you are not booted in UEFI mode. Reboot and select UEFI boot from your motherboard menu.
 
 ### 02. Connect to the Wi-Fi:
 ```bash
@@ -25,7 +28,7 @@ iwctl
 [iwd]# station wlan0 show
 [iwd]# exit
 ```
-wlan0 may not be the standard interface name use device list to verify.
+Note: wlan0 may not be the standard interface name use device list to verify.
 
 ### 03. Update the system clock:
 ```bash
@@ -51,6 +54,7 @@ Inside fdisk:
 cryptsetup luksFormat --type luks2 /dev/nvme0n1p2
 cryptsetup open /dev/nvme0n1p2 cryptlvm
 ```
+Note: cryptsetup automatically selects optimal, hardware-aware defaults for the cipher and PBKDF based on your CPU capabilities.
 
 ### 06. Initialize LVM on the decrypted container:
 ```bash
@@ -77,7 +81,7 @@ mount /dev/nvme0n1p1 /mnt/boot
 
 ### 09. Install the base system:
 ```bash
-pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd dhcpcd openresolv chrony fwupd reflector limine nano opendoas ufw amd-ucode mesa vulkan-radeon efibootmgr bash-completion zram-generator
+pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd dhcpcd openresolv chrony fwupd reflector nano opendoas ufw amd-ucode mesa vulkan-radeon efibootmgr bash-completion zram-generator sbctl
 ```
 
 ### 10. Generate the fstab file and configure volatile /tmp:
@@ -127,13 +131,25 @@ cat <<EOF > /etc/hosts
 EOF
 ```
 
-### 16. Configure mkinitcpio with the required hooks:
+### 16. Configure mkinitcpio and Unified Kernel Images (UKI):
 ```bash
-sed -i 's/^MODULES=.*/MODULES=(amdgpu)/' /etc/mkinitcpio.conf
+# Write kernel command line (this gets embedded directly into the UKI)
+cat <<EOF > /etc/kernel/cmdline
+cryptdevice=UUID=$(blkid -s UUID -o value /dev/nvme0n1p2):cryptlvm root=/dev/mapper/vg0-lv_root rw quiet amd_iommu=on iommu=pt init_on_alloc=1 init_on_free=1 slab_nomerge vsyscall=none random.trust_cpu=on lockdown=integrity
+EOF
 
-# Note: 'consolefont' is intentionally omitted. It is only required if a custom FONT= is defined in /etc/vconsole.conf. 
-# Omitting it keeps the initramfs minimal.
+# Configure mkinitcpio hooks
+sed -i 's/^MODULES=.*/MODULES=(amdgpu)/' /etc/mkinitcpio.conf
 sed -i 's/^HOOKS=.*/HOOKS=(base udev autodetect keyboard keymap modconf block encrypt lvm2 filesystems fsck)/' /etc/mkinitcpio.conf
+
+# Create the UKI output directory (systemd-boot looks here by default)
+mkdir -p /boot/EFI/Linux
+
+# Configure the mkinitcpio preset to generate UKIs instead of separate initramfs files
+sed -i 's|^#default_uki=.*|default_uki="/boot/EFI/Linux/arch-linux.efi"|' /etc/mkinitcpio.d/linux.preset
+sed -i 's|^#fallback_uki=.*|fallback_uki="/boot/EFI/Linux/arch-linux-fallback.efi"|' /etc/mkinitcpio.d/linux.preset
+
+# Generate the initramfs and UKIs
 mkinitcpio -P
 ```
 
@@ -170,36 +186,38 @@ echo "static domain_name_servers=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9"
 systemctl enable iwd dhcpcd chronyd fwupd ufw
 ```
 
-### 20. Install and configure the Limine bootloader:
+### 20. Install and configure systemd-boot:
 ```bash
-mkdir -p /boot/EFI/limine
-cp /usr/share/limine/BOOTX64.EFI /boot/EFI/limine/
+bootctl install
 
-cat <<EOF > /boot/EFI/limine/limine.conf
-timeout: 10
-
-/Arch Linux
-    protocol: linux
-    kernel_path: boot():/vmlinuz-linux
-    cmdline: cryptdevice=UUID=<UUID>:cryptlvm root=/dev/mapper/vg0-lv_root rw quiet amd_iommu=on iommu=pt init_on_alloc=1 init_on_free=1 slab_nomerge vsyscall=none
-    module_path: boot():/amd-ucode.img
-    module_path: boot():/initramfs-linux.img
+# Create the loader configuration
+cat <<EOF > /boot/loader/loader.conf
+timeout 10
+default arch-linux.efi
+editor no
 EOF
-
-# UUID injection into limine.conf
-sed -i "s/<UUID>/$(blkid -s UUID -o value /dev/nvme0n1p2)/g" /boot/EFI/limine/limine.conf
 ```
-> [!NOTE]
-> **VPN Deployment Architecture:** For users requiring verifiable network isolation, native `wireguard-tools` is strongly preferred over proprietary vendor clients. Proprietary clients introduce unnecessary attack surface, opaque routing logic, and potential telemetry. A native `wg-quick` deployment leverages `openresolv` for deterministic DNS routing, cleanly overriding this baseline configuration *only* while the tunnel is active. This minimizes trust boundaries and prevents DNS leakage. Advanced kill-switch enforcement should be handled via dedicated, interface-agnostic deployment scripts.
+> [!WARNING]
+> **editor no** is a critical security setting. It prevents users from editing kernel parameters at the boot menu, which would otherwise bypass Secure Boot's command-line verification.
 
-### 21. Register the bootloader in UEFI NVRAM:
+### 21. Setup Secure Boot with sbctl:
 ```bash
-efibootmgr --create --disk /dev/nvme0n1 --part 1 --label "Arch Linux" --loader '\EFI\limine\BOOTX64.EFI'
+# Create your custom Platform Keys
+sbctl create-keys
+
+# Sign the generated UKIs (the -s flag saves them for automatic re-signing on future pacman updates)
+sbctl sign -s /boot/EFI/Linux/arch-linux.efi
+sbctl sign -s /boot/EFI/Linux/arch-linux-fallback.efi
+
+# Verify the files are signed
+sbctl verify
 ```
-(Note: UEFI paths in efibootmgr use backslashes \ per the UEFI specification).
+> [!WARNING]
+> DO NOT run **sbctl enroll-keys** yet. You must first reboot into your BIOS/UEFI firmware settings and manually enable "Setup Mode" (or "Clear Secure Boot Keys" / "Delete all Secure Boot variables"). After enabling Setup Mode, boot back into Arch Linux and run sbctl enroll-keys. **Do not use the --microsoft flag** unless your motherboard firmware updates strictly require it, as it expands your trust boundary.
 
 ### 22. Configure opendoas
 ```bash
+# 'persist' caches authentication for 5 minutes for UX. 
 echo "permit persist :wheel" > /etc/doas.conf
 ```
 
@@ -224,8 +242,22 @@ reboot
 ```
 (Remove the installation media upon reboot).
 
-## Post-Installation
-### Connect to Wi-Fi
+### Post-Installation
+#### 1. Enroll Secure Boot Keys (After First Boot)
+- 1 Reboot into your BIOS/UEFI settings.
+- 2. Navigate to the Secure Boot settings.
+- 3. Clear all Secure Boot keys / Enter "Setup Mode".
+- 4. Save and reboot into Arch Linux.
+- 5. Enroll your custom keys:
+```bash
+doas sbctl enroll-keys
+```
+- 6. Verify Secure Boot is active:
+```bash
+sbctl status
+```
+
+#### 2. Connect to Wi-Fi
 ```bash
 iwctl
 [iwd]# station wlan0 connect YOUR_SSID
@@ -318,4 +350,6 @@ doas swapon --show
 doas zramctl
 ```
 > [!NOTE]
-> **Hibernation:** Because zram is volatile, hibernation (suspend-to-disk) is not supported. This is intentional, as hibernation writes the entirety of RAM (including active decryption keys) to disk, which directly contradicts this guide's hardened security posture.
+> **Hibernation & TRIM Trade-offs:** 
+> - **Hibernation:** Because zram is volatile, hibernation (suspend-to-disk) is not supported. This is intentional, as hibernation writes the entirety of RAM (including active decryption keys) to disk, which directly contradicts this guide's hardened security posture.
+> - **TRIM:** This guide intentionally omits LUKS `allow-discards`. While enabling TRIM can marginally improve NVMe wear-leveling, it leaks filesystem usage metadata (revealing when large files are deleted). Privacy is prioritized over this specific metadata leak.
