@@ -2,18 +2,21 @@
 A curated, opinionated Arch Linux guide containing full disk encryption, optimized with security, privacy, and dev workflows in mind.
 
 ### Target configuration 
-- Hardware: AMD CPU/GPU, NVMe Drive (/dev/nvme0n1), Intel AX220 Wi-Fi
-- Encryption: LUKS2 + LVM (Root, Home)
-- Swap: Zram (compressed in-RAM; eliminates disk I/O and prevents sensitive memory pages from touching persistent storage)
-- Filesystem: ext4
-- Bootloader: Limine (UEFI)
-- Network: iwd + dhcpcd + openresolv (Quad9 DNS)
-- Security: opendoas, ufw, hardened sysctl rules
+- **Hardware**: AMD CPU/GPU, NVMe Drive (`/dev/nvme0n1`), Intel AX220 Wi-Fi
+- **Encryption**: LUKS2 + LVM (Root, Home)
+- **Swap**: Zram (compressed in-RAM; eliminates disk I/O and prevents sensitive memory pages from touching persistent storage)
+- **Filesystem**: ext4
+- **Bootloader:** Limine (UEFI)
+- **Network**: iwd + dhcpcd + openresolv (Quad9 DNS)
+- **Security**: opendoas, ufw, hardened sysctl rules
+
+---
 
 ### 01. Verify UEFI boot mode:
 ```bash
 ls /sys/firmware/efi/efivars
 ```
+Note: If this directory does not exist, you are not booted in UEFI mode. Reboot and select UEFI boot from your motherboard menu.
 
 ### 02. Connect to the Wi-Fi:
 ```bash
@@ -25,7 +28,7 @@ iwctl
 [iwd]# station wlan0 show
 [iwd]# exit
 ```
-wlan0 may not be the standard interface name use device list to verify.
+Note: wlan0 may not be the standard interface name use device list to verify.
 
 ### 03. Update the system clock:
 ```bash
@@ -51,6 +54,7 @@ Inside fdisk:
 cryptsetup luksFormat --type luks2 /dev/nvme0n1p2
 cryptsetup open /dev/nvme0n1p2 cryptlvm
 ```
+Note: cryptsetup automatically selects optimal, hardware-aware defaults for the cipher and PBKDF based on your CPU capabilities.
 
 ### 06. Initialize LVM on the decrypted container:
 ```bash
@@ -200,6 +204,7 @@ efibootmgr --create --disk /dev/nvme0n1 --part 1 --label "Arch Linux" --loader '
 
 ### 22. Configure opendoas
 ```bash
+# 'persist' caches authentication for 5 minutes for UX. 
 echo "permit persist :wheel" > /etc/doas.conf
 ```
 
@@ -224,8 +229,8 @@ reboot
 ```
 (Remove the installation media upon reboot).
 
-## Post-Installation
-### Connect to Wi-Fi
+### Post-Installation
+#### 1. Connect to Wi-Fi
 ```bash
 iwctl
 [iwd]# station wlan0 connect YOUR_SSID
@@ -318,4 +323,6 @@ doas swapon --show
 doas zramctl
 ```
 > [!NOTE]
-> **Hibernation:** Because zram is volatile, hibernation (suspend-to-disk) is not supported. This is intentional, as hibernation writes the entirety of RAM (including active decryption keys) to disk, which directly contradicts this guide's hardened security posture.
+> **Hibernation & TRIM Trade-offs:** 
+> - **Hibernation:** Because zram is volatile, hibernation (suspend-to-disk) is not supported. This is intentional, as hibernation writes the entirety of RAM (including active decryption keys) to disk, which directly contradicts this guide's hardened security posture.
+> - **TRIM:** This guide intentionally omits LUKS `allow-discards`. While enabling TRIM can marginally improve NVMe wear-leveling, it leaks filesystem usage metadata (revealing when large files are deleted). Privacy is prioritized over this specific metadata leak.
