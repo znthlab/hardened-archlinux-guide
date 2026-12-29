@@ -140,7 +140,7 @@ EOF
 
 # Configure mkinitcpio hooks
 sed -i 's/^MODULES=.*/MODULES=(amdgpu)/' /etc/mkinitcpio.conf
-sed -i 's/^HOOKS=.*/HOOKS=(base udev autodetect keyboard keymap modconf block encrypt lvm2 filesystems fsck)/' /etc/mkinitcpio.conf
+sed -i 's/^HOOKS=.*/HOOKS=(base udev autodetect microcode keyboard keymap modconf block encrypt lvm2 filesystems fsck)/' /etc/mkinitcpio.conf
 
 # Create the UKI output directory (systemd-boot looks here by default)
 mkdir -p /boot/EFI/Linux
@@ -205,15 +205,21 @@ EOF
 # Create your custom Platform Keys
 sbctl create-keys
 
-# Sign the generated UKIs (the -s flag saves them for automatic re-signing on future pacman updates)
+# Sign the systemd-boot binary.
+sbctl sign -s -o /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed /usr/lib/systemd/boot/efi/systemd-bootx64.efi
+
+# Sign the generated UKIs (the -s flag saves the entries for automatic re-signing during kernel updates) 
 sbctl sign -s /boot/EFI/Linux/arch-linux.efi
 sbctl sign -s /boot/EFI/Linux/arch-linux-fallback.efi
+
+# Sign fwupd (Required for firmware updates to function)
+sbctl sign -s /usr/lib/fwupd/efi/fwupdx64.efi
 
 # Verify the files are signed
 sbctl verify
 ```
 > [!WARNING]
-> DO NOT run **sbctl enroll-keys** yet. You must first reboot into your BIOS/UEFI firmware settings and manually enable "Setup Mode" (or "Clear Secure Boot Keys" / "Delete all Secure Boot variables"). After enabling Setup Mode, boot back into Arch Linux and run sbctl enroll-keys. **Do not use the --microsoft flag** unless your motherboard firmware updates strictly require it, as it expands your trust boundary.
+> DO NOT run **sbctl enroll-keys** yet. You must first reboot into your BIOS/UEFI firmware settings and manually enable "Setup Mode" (or "Clear Secure Boot Keys" / "Delete all Secure Boot variables"). After enabling Setup Mode, boot back into Arch Linux and run `doas sbctl enroll-keys`. **Do not use the --microsoft flag** unless your motherboard firmware updates strictly require it, as it expands your trust boundary.
 
 ### 22. Configure opendoas
 ```bash
