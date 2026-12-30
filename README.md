@@ -74,14 +74,14 @@ mkfs.ext4 /dev/vg0/lv_home
 ### 08. Mount the filesystems (using explicit, classic directory creation):
 ```bash
 mount /dev/vg0/lv_root /mnt
-mkdir -p /mnt/home /mnt/boot
+mkdir -p /mnt/efi /mnt/home
 mount /dev/vg0/lv_home /mnt/home
-mount /dev/nvme0n1p1 /mnt/boot
+mount /dev/nvme0n1p1 /mnt/efi
 ```
 
 ### 09. Install the base system:
 ```bash
-pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd dhcpcd openresolv chrony fwupd reflector nano opendoas ufw amd-ucode mesa vulkan-radeon efibootmgr bash-completion zram-generator sbctl
+pacstrap -K /mnt base linux linux-firmware-amdgpu linux-firmware-intel lvm2 iwd dhcpcd openresolv chrony fwupd reflector nano opendoas ufw amd-ucode mesa vulkan-radeon bash-completion zram-generator sbctl systemd-ukify
 ```
 
 ### 10. Generate the fstab file and configure volatile /tmp:
@@ -143,11 +143,11 @@ sed -i 's/^MODULES=.*/MODULES=(amdgpu)/' /etc/mkinitcpio.conf
 sed -i 's/^HOOKS=.*/HOOKS=(base udev autodetect microcode keyboard keymap modconf block encrypt lvm2 filesystems fsck)/' /etc/mkinitcpio.conf
 
 # Create the UKI output directory (systemd-boot looks here by default)
-mkdir -p /boot/EFI/Linux
+mkdir -p /efi/EFI/Linux
 
 # Configure the mkinitcpio preset to generate UKIs instead of separate initramfs files
-sed -i 's|^#default_uki=.*|default_uki="/boot/EFI/Linux/arch-linux.efi"|' /etc/mkinitcpio.d/linux.preset
-sed -i 's|^#fallback_uki=.*|fallback_uki="/boot/EFI/Linux/arch-linux-fallback.efi"|' /etc/mkinitcpio.d/linux.preset
+sed -i 's|^#default_uki=.*|default_uki="/efi/EFI/Linux/arch-linux.efi"|' /etc/mkinitcpio.d/linux.preset
+sed -i 's|^#fallback_uki=.*|fallback_uki="/efi/EFI/Linux/arch-linux-fallback.efi"|' /etc/mkinitcpio.d/linux.preset
 
 # Generate the initramfs and UKIs
 mkinitcpio -P
@@ -183,7 +183,7 @@ echo "static domain_name_servers=9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9"
 
 ### 19. Enable required services to start on boot:
 ```bash
-systemctl enable iwd dhcpcd chronyd fwupd ufw
+systemctl enable iwd dhcpcd chronyd fwupd ufw systemd-boot-update.service
 ```
 
 ### 20. Install and configure systemd-boot:
@@ -191,12 +191,15 @@ systemctl enable iwd dhcpcd chronyd fwupd ufw
 bootctl install
 
 # Create the loader configuration
-cat <<EOF > /boot/loader/loader.conf
+cat <<EOF > /efi/loader/loader.conf
 timeout 10
 default arch-linux.efi
 editor no
 EOF
 ```
+> [!NOTE]
+> **UEFI Entry Management:** `efibootmgr` is intentionally omitted. `bootctl` natively handles all UEFI NVRAM boot entry creation and management. If you ever need to manually delete a rogue UEFI entry, temporarily install `efibootmgr` or use your motherboard's BIOS interface.
+
 > [!WARNING]
 > **editor no** is a critical security setting. It prevents users from editing kernel parameters at the boot menu, which would otherwise bypass Secure Boot's command-line verification.
 
@@ -209,8 +212,8 @@ sbctl create-keys
 sbctl sign -s -o /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed /usr/lib/systemd/boot/efi/systemd-bootx64.efi
 
 # Sign the generated UKIs (the -s flag saves the entries for automatic re-signing during kernel updates) 
-sbctl sign -s /boot/EFI/Linux/arch-linux.efi
-sbctl sign -s /boot/EFI/Linux/arch-linux-fallback.efi
+sbctl sign -s /efi/EFI/Linux/arch-linux.efi
+sbctl sign -s /efi/EFI/Linux/arch-linux-fallback.efi
 
 # Sign fwupd (Required for firmware updates to function)
 sbctl sign -s /usr/lib/fwupd/efi/fwupdx64.efi
@@ -236,7 +239,7 @@ ufw enable
 
 ### 24. Create a user
 ```bash
-useradd -m -G video,audio,wheel -s /bin/bash anon
+useradd -m -G video,audio,input,wheel -s /bin/bash anon
 passwd anon
 ```
 
@@ -297,7 +300,7 @@ doas systemctl daemon-reload
 cat <<EOF | doas tee /etc/sysctl.d/99-security.conf
 # Memory & Exploit Mitigations
 vm.mmap_rnd_bits = 32               # Maximize 64-bit ASLR (crucial for memory corruption mitigation)
-vm.swappiness = 100                 # Aggressively utilize zram swap before triggering the OOM killer
+vm.swappiness = 80                  # Aggressively utilize zram swap before triggering the OOM killer
 fs.suid_dumpable = 0                # Prevent setuid binaries from leaking sensitive memory via core dumps
 
 # Filesystem Protections (Prevents /tmp and /var/tmp hijacking)
